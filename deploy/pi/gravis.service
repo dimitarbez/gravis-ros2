@@ -1,0 +1,18 @@
+[Unit]
+Description=Gravis ROS 2 dashboard
+Wants=NetworkManager.service
+Requires=docker.service
+After=NetworkManager.service docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/gravis/runtime.env
+ExecStartPre=/bin/sh -ec '/usr/bin/nmcli -t -f NAME connection show --active | /usr/bin/grep -Fxq gravis-hotspot || exec /usr/bin/nmcli --wait 30 connection up gravis-hotspot'
+ExecStart=/opt/gravis-ros2/deploy/pi/run-pi.sh normal
+ExecStop=-/usr/bin/docker stop -t 5 gravis-ros2
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

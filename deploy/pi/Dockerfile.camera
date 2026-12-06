@@ -1,0 +1,39 @@
+ARG GRAVIS_BASE_IMAGE=gravis-ros2:pi-base
+FROM ${GRAVIS_BASE_IMAGE} AS camera-build
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl libssl-dev libudev-dev libyaml-dev libyuv-dev meson ninja-build openssl \
+    pkg-config python3-jinja2 python3-ply python3-yaml \
+    && rm -rf /var/lib/apt/lists/*
+
+# Build and install libcamera's VC4 IPA and its signing key as a matched set.
+RUN mkdir -p /tmp/libcamera && \
+    curl -fsSL https://codeload.github.com/raspberrypi/libcamera/tar.gz/refs/tags/v0.8.0%2Brpt20261104 \
+      -o /tmp/libcamera.tar.gz && \
+    echo 'eff8605adb87fbca0cb200aaeb3dacbebbdc6d78582bb7ef53ad38e127654bb9  /tmp/libcamera.tar.gz' | sha256sum -c - && \
+    tar -xf /tmp/libcamera.tar.gz --strip-components=1 -C /tmp/libcamera && \
+    meson setup /tmp/libcamera/build /tmp/libcamera --prefix=/opt/gravis-camera --libdir=lib \
+      --buildtype=release -Doptimization=1 -Dwerror=false -Dpipelines=rpi/vc4 -Dipas=rpi/vc4 \
+      -Dudev=enabled -Dgstreamer=disabled -Dpycamera=disabled -Dtracing=disabled \
+      -Dlibunwind=disabled -Dlibdw=disabled -Dv4l2=disabled -Drpi-awb-nn=disabled && \
+    meson compile -C /tmp/libcamera/build -j 2 && \
+    meson install -C /tmp/libcamera/build --no-rebuild
+
+WORKDIR /camera-ws
+RUN mkdir -p src/camera_ros && \
+    curl -fsSL https://codeload.github.com/christianrauch/camera_ros/tar.gz/refs/tags/0.8.1 \
+      -o /tmp/camera-ros.tar.gz && \
+    echo '70f77131fb079040c72b16730a6b13aa05de114ed85e266f7a7e7ad72fcb044d  /tmp/camera-ros.tar.gz' | sha256sum -c - && \
+    tar -xf /tmp/camera-ros.tar.gz --strip-components=1 -C src/camera_ros && \
+    source /opt/ros/jazzy/setup.bash && \
+    export PKG_CONFIG_PATH="/opt/gravis-camera/lib/pkgconfig:${PKG_CONFIG_PATH:-}" && \
+    export LD_LIBRARY_PATH="/opt/gravis-camera/lib:${LD_LIBRARY_PATH:-}" && \
+    CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --merge-install --install-base /opt/gravis-camera-ros \
+      --cmake-args -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG'
+
+FROM ${GRAVIS_BASE_IMAGE}
+COPY --from=camera-build /opt/gravis-camera /opt/gravis-camera
+COPY --from=camera-build /opt/gravis-camera-ros /opt/gravis-camera-ros
+COPY src/gravis_bringup/launch/real.launch.py /ws/install/gravis_bringup/share/gravis_bringup/launch/real.launch.py
+COPY docker-entrypoint.sh /usr/local/bin/gravis-entrypoint

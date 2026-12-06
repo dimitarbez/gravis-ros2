@@ -1,0 +1,6 @@
+uint16 yaw
+uint16 pitch
+---
+bool accepted
+uint16 yaw
+uint16 pitch

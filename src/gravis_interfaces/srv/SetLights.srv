@@ -1,0 +1,12 @@
+uint8 SET_FRONT=1
+uint8 SET_REAR=2
+uint8 ON=3
+uint8 ALL_OFF=4
+uint8 START_ANIMATION=5
+uint8 STOP_ANIMATION=6
+
+uint8 action
+uint8[3] rgb
+string animation
+---
+bool accepted

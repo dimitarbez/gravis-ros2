@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>gravis_web</name>
+  <version>0.1.0</version>
+  <description>HTTP dashboard and ROS 2 gateway for Gravis.</description>
+  <maintainer email="dimitarbez@users.noreply.github.com">Dimitar Bez</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>ament_index_cpp</depend>
+  <depend>rclcpp</depend>
+  <depend>gravis_interfaces</depend>
+  <depend>sensor_msgs</depend>
+  <depend>boost</depend>
+  <depend>nlohmann-json-dev</depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
