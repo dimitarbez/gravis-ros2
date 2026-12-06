@@ -11,6 +11,7 @@
   <depend>gravis_interfaces</depend>
   <depend>sensor_msgs</depend>
   <depend>boost</depend>
+  <depend>libasound2-dev</depend>
   <depend>nlohmann-json-dev</depend>
   <export>
     <build_type>ament_cmake</build_type>

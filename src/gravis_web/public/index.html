@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#141b16">
   <title>Gravis · Robot controls</title>
   <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
+  <script src="/app.js" type="module"></script>
 </head>
 <body>
   <header class="top">
@@ -28,12 +28,23 @@
 
   <main class="shell workspace">
     <section class="monitor" aria-labelledby="camera-title">
-      <div class="heading monitor-heading">
-        <h2 id="camera-title">Camera feed</h2>
-        <div class="preview-actions">
-          <output id="video-status" class="indicator">Waiting for video</output>
-          <button id="toggle-preview" class="preview-toggle" type="button" aria-keyshortcuts="Q">Pause preview</button>
+      <div class="monitor-overlay">
+        <div class="heading monitor-heading">
+          <h2 id="camera-title">Camera feed</h2>
+          <div class="preview-actions">
+            <output id="video-status" class="indicator">Waiting for video</output>
+            <button id="toggle-preview" class="preview-toggle" type="button" aria-keyshortcuts="Q">Pause preview</button>
+            <button id="toggle-mic" class="preview-toggle" type="button" aria-describedby="mic-status" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                   aria-hidden="true" focusable="false">
+                <rect x="9" y="2" width="6" height="13" rx="3" />
+                <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6" />
+              </svg>
+              <span id="mic-label">Start mic</span>
+            </button>
+          </div>
         </div>
+        <output id="mic-status" role="status" aria-atomic="true"></output>
       </div>
       <div class="view">
         <img id="preview" alt="Robot camera preview" hidden>

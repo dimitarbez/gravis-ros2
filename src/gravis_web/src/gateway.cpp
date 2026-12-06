@@ -26,6 +26,9 @@
 #include <gravis_interfaces/srv/set_camera_aim.hpp>
 #include <gravis_interfaces/srv/set_lights.hpp>
 
+#include "speaker.hpp"
+#include "talk.hpp"
+
 namespace {
 namespace net = boost::asio;
 namespace beast = boost::beast;
@@ -76,6 +79,9 @@ public:
     address = declare_parameter<std::string>("http_address", "0.0.0.0");
     port = declare_parameter<int>("http_port", 8080);
     video_port = declare_parameter<int>("video_port", 8081);
+    talk_enabled = declare_parameter<bool>("talk_enabled", false);
+    talk_pcm = declare_parameter<std::string>("talk_pcm", "plughw:CARD=Headphones,DEV=0");
+    public_origin = declare_parameter<std::string>("public_origin", "");
     if (port < 1 || port > 65535 || video_port < 1 || video_port > 65535 || port == video_port) {
       throw std::invalid_argument("HTTP and video ports must be distinct valid TCP ports");
     }
@@ -161,6 +167,9 @@ public:
   std::string address;
   int port;
   int video_port;
+  bool talk_enabled;
+  std::string talk_pcm;
+  std::string public_origin;
 
 private:
   std::mutex mutex_;
@@ -190,7 +199,8 @@ public:
       "Controller offline", "Connecting controller", "Controller online", "Controller stale"};
     return {
       {"controller", labels.at(link)}, {"ready", link == Status::READY},
-      {"video", gateway_.video_state()}, {"generation", std::to_string(state.generation)},
+      {"video", gateway_.video_state()}, {"talkEnabled", gateway_.talk_enabled},
+      {"generation", std::to_string(state.generation)},
       {"driveEnabled", state.drive_enabled && link == Status::READY && !state.battery_low},
       {"ownsDrive", owner_ == session}, {"driveBusy", owner_ != 0 && owner_ != session},
       {"batteryLow", state.battery_low}, {"direction", state.requested_direction},
@@ -531,6 +541,8 @@ Assets load_assets()
   const std::map<std::string, std::pair<std::string, std::string>> files{
     {"/", {"index.html", "text/html; charset=utf-8"}},
     {"/app.js", {"app.js", "text/javascript; charset=utf-8"}},
+    {"/mic.js", {"mic.js", "text/javascript; charset=utf-8"}},
+    {"/mic-worklet.js", {"mic-worklet.js", "text/javascript; charset=utf-8"}},
     {"/style.css", {"style.css", "text/css; charset=utf-8"}}
   };
   Assets assets;
@@ -548,9 +560,11 @@ Assets load_assets()
 class Http final : public std::enable_shared_from_this<Http>
 {
 public:
-  Http(tcp::socket socket, Control & control, const Assets & assets, int video_port, uint64_t session)
-  : stream_(std::move(socket)), control_(control), assets_(assets), video_port_(video_port),
-    session_(session)
+  Http(
+    tcp::socket socket, Control & control, const Assets & assets, const Gateway & gateway,
+    std::shared_ptr<Speaker> speaker, uint64_t session)
+  : stream_(std::move(socket)), control_(control), assets_(assets), gateway_(gateway),
+    speaker_(std::move(speaker)), session_(session)
   {}
 
   void run()
@@ -571,16 +585,20 @@ private:
     const std::string target(request.target());
     if (request.method() != http::verb::get) {
       send(http::status::method_not_allowed, "text/plain", "Method not allowed", request.version());
-    } else if (target == "/control" && ws::is_upgrade(request)) {
+    } else if ((target == "/control" || (target == "/talk" && speaker_)) && ws::is_upgrade(request)) {
       const std::string origin(request[http::field::origin]);
-      if (origin != "http://" + std::string(request[http::field::host])) {
+      const auto expected = gateway_.public_origin.empty() ?
+        "http://" + std::string(request[http::field::host]) : gateway_.public_origin;
+      if (origin != expected) {
         send(http::status::forbidden, "text/plain", "Origin rejected", request.version());
+      } else if (target == "/talk") {
+        accept_talk(std::move(stream_), request, speaker_, session_);
       } else {
         std::make_shared<Browser>(std::move(stream_), control_, session_)->run(request);
       }
     } else if (target == "/video.mjpg") {
       const bool as_bytes = request[http::field::accept] == "application/octet-stream";
-      std::make_shared<Video>(std::move(stream_), video_port_, as_bytes)->run();
+      std::make_shared<Video>(std::move(stream_), gateway_.video_port, as_bytes)->run();
     } else if (const auto found = assets_.find(target); found != assets_.end()) {
       send(http::status::ok, found->second.type, found->second.content, request.version());
     } else {
@@ -603,7 +621,8 @@ private:
   beast::tcp_stream stream_;
   Control & control_;
   const Assets & assets_;
-  int video_port_;
+  const Gateway & gateway_;
+  std::shared_ptr<Speaker> speaker_;
   uint64_t session_;
   beast::flat_buffer buffer_;
   http::request_parser<http::string_body> parser_;
@@ -614,7 +633,8 @@ class Server
 {
 public:
   Server(net::io_context & io, Gateway & gateway)
-  : control_(gateway), assets_(load_assets()), video_port_(gateway.video_port),
+  : control_(gateway), assets_(load_assets()), gateway_(gateway),
+    speaker_(gateway.talk_enabled ? std::make_shared<Speaker>(gateway.talk_pcm, gateway.get_logger()) : nullptr),
     acceptor_(io, {net::ip::make_address(gateway.address), static_cast<uint16_t>(gateway.port)})
   {
     accept();
@@ -625,7 +645,7 @@ private:
   {
     acceptor_.async_accept([this](Error error, tcp::socket socket) {
       if (!error) {
-        std::make_shared<Http>(std::move(socket), control_, assets_, video_port_, ++sessions_)->run();
+        std::make_shared<Http>(std::move(socket), control_, assets_, gateway_, speaker_, ++sessions_)->run();
       }
       if (acceptor_.is_open()) {
         accept();
@@ -635,7 +655,8 @@ private:
 
   Control control_;
   Assets assets_;
-  int video_port_;
+  const Gateway & gateway_;
+  std::shared_ptr<Speaker> speaker_;
   tcp::acceptor acceptor_;
   uint64_t sessions_ = 0;
 };

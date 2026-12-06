@@ -85,6 +85,46 @@ default process restrictions. If enumeration fails, check that the host
 sees the OV5647 and that the container has the corresponding devices and
 udev files.
 
+## Talk through the robot speaker
+
+Set `GRAVIS_TALK_ENABLED=true` in `/etc/gravis/runtime.env` after installing
+the current Pi image, then restart `gravis.service`. The dashboard moves to
+[https://10.42.0.1](https://10.42.0.1), and the old HTTP address redirects there.
+The Pi creates its own certificate authority for the hotspot. Export its public
+root certificate over the existing maintenance SSH connection.
+
+```sh
+ssh -o HostKeyAlias=gravis-pi pi@PI_ETHERNET_IP \
+  'sudo cat /var/lib/gravis/tls/caddy/pki/authorities/local/root.crt' > gravis-root.crt
+```
+
+Import `gravis-root.crt` as a trusted root on each operator device. On an iPhone
+or iPad, open the certificate to install its profile, then enable full trust in
+**Settings → General → About → Certificate Trust Settings**. The certificate
+and dashboard work on the Gravis hotspot with Ethernet disconnected. Preserve
+`/var/lib/gravis/tls` across upgrades so devices retain trust.
+
+Open the HTTPS dashboard, tap **Start mic**, and allow microphone access. Speak
+while **Mic live** is visible. Tap **Stop mic** to end playback. Returning to the
+tab or reconnecting requires a new tap to start. One operator can use the
+speaker at a time, and audio stays on the local connection. The Pi uses the
+analog `Headphones` output. Set `GRAVIS_TALK_PCM` in `runtime.env` to select
+another ALSA playback device from `aplay -L` on the Pi. **Robot speaker
+unavailable** also appears when ALSA cannot open the device. Set
+`GRAVIS_TALK_ENABLED=false` and restart the service to restore the HTTP dashboard.
+
+For local browser checks, run the fake launch with `talk_enabled:=true` and
+open `http://127.0.0.1:8080`. The fake launch uses the ALSA `null` sink.
+
+```sh
+docker run --rm --init -p 127.0.0.1:8080:8080 gravis-ros2:local \
+  ros2 launch gravis_bringup fake.launch.py talk_enabled:=true
+```
+
+With `python3-websocket` installed on the host, run
+`python3 src/gravis_web/test/talk_integration.py`. To exercise a missing
+speaker, launch with `talk_pcm:=missing` and pass `--unavailable` to the test.
+
 ## Motor-disabled bench and stop tests
 
 With motor power isolated, power the Mega and battery sensing, then run

@@ -17,6 +17,8 @@ def generate_launch_description():
         DeclareLaunchArgument("serial_device", default_value="/tmp/gravis-fake-mega"),
         DeclareLaunchArgument("robot_config", default_value=f"{share}/config/fake.yaml"),
         DeclareLaunchArgument("drive_enabled", default_value="true"),
+        DeclareLaunchArgument("talk_enabled", default_value="false"),
+        DeclareLaunchArgument("talk_pcm", default_value="null"),
         DeclareLaunchArgument("start_simulator", default_value="true"),
         DeclareLaunchArgument("fault_config", default_value="/tmp/gravis-fake-faults.json"),
         DeclareLaunchArgument("command_log", default_value="/tmp/gravis-fake-commands.jsonl"),
@@ -38,6 +40,8 @@ def generate_launch_description():
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(f"{share}/launch/stack.launch.py"),
-            launch_arguments={key: Arg(key) for key in ("serial_device", "robot_config", "drive_enabled")}.items(),
+            launch_arguments={key: Arg(key) for key in (
+                "serial_device", "robot_config", "drive_enabled", "talk_enabled", "talk_pcm",
+            )}.items(),
         ),
     ])

@@ -33,6 +33,8 @@ RUN mkdir -p src/camera_ros && \
       --cmake-args -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG'
 
 FROM ${GRAVIS_BASE_IMAGE}
+RUN apt-get update && apt-get install -y --no-install-recommends caddy \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=camera-build /opt/gravis-camera /opt/gravis-camera
 COPY --from=camera-build /opt/gravis-camera-ros /opt/gravis-camera-ros
 COPY src/gravis_bringup/launch/real.launch.py /ws/install/gravis_bringup/share/gravis_bringup/launch/real.launch.py

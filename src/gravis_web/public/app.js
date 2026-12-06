@@ -1,3 +1,5 @@
+import { setTalkEnabled, webSocketUrl } from "./mic.js";
+
 const byId = (id) => document.getElementById(id);
 const driveButtons = [...document.querySelectorAll("[data-drive]")];
 const aimButtons = [...document.querySelectorAll("[data-aim]")];
@@ -269,6 +271,7 @@ function renderAim() {
 }
 
 function render() {
+  setTalkEnabled(Boolean(state?.talkEnabled));
   const link = byId("link");
   const ready = Boolean(state?.ready);
   updateText(link, controlOffline ? "Control offline" :
@@ -314,7 +317,7 @@ function render() {
 
 function connect() {
   lastStatus = 0;
-  socket = new WebSocket("ws://" + location.host + "/control");
+  socket = new WebSocket(webSocketUrl("/control"));
   socket.addEventListener("message", (event) => {
     controlOffline = false;
     lastStatus = performance.now();

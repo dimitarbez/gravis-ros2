@@ -7,6 +7,8 @@ serial=${GRAVIS_SERIAL_ID:-usb-1a86_USB_Serial-if00-port0}
 width=${GRAVIS_WIDTH:-640}
 height=${GRAVIS_HEIGHT:-480}
 fps=${GRAVIS_FPS:-24}
+talk=${GRAVIS_TALK_ENABLED:-false}
+talk_pcm=${GRAVIS_TALK_PCM:-plughw:CARD=Headphones,DEV=0}
 drive=false
 
 case "${1:-bench}" in
@@ -21,20 +23,33 @@ if [[ ! -f $config ]]; then
   exit 1
 fi
 
+ports=(-p 10.42.0.1:8080:8080)
+tls=()
 shopt -s nullglob
 devices=()
-for device in /dev/media* /dev/video* /dev/v4l-subdev* /dev/dma_heap/*; do
+sound=()
+case "$talk" in
+  true)
+    ports=(-p 10.42.0.1:443:8443 -p 10.42.0.1:8080:8082)
+    tls=(--mount type=bind,src=/var/lib/gravis/tls,dst=/var/lib/gravis)
+    sound=(/dev/snd/controlC* /dev/snd/pcmC*D*p)
+    ;;
+  false) ;;
+  *) echo "GRAVIS_TALK_ENABLED must be true or false" >&2; exit 2 ;;
+esac
+for device in /dev/media* /dev/video* /dev/v4l-subdev* /dev/dma_heap/* "${sound[@]}"; do
   if [[ -c $device ]]; then
     devices+=(--device "$device")
   fi
 done
 
 exec docker run --rm --init --name gravis-ros2 \
-  -p 10.42.0.1:8080:8080 \
+  "${ports[@]}" "${tls[@]}" \
   --device-cgroup-rule "c 188:* rw" \
   --mount type=bind,src=/dev,dst=/host-dev,readonly \
   --mount type=bind,src=/run/udev,dst=/run/udev,readonly \
   --mount "type=bind,src=$config,dst=/etc/gravis/robot.yaml,readonly" \
   "${devices[@]}" "$image" ros2 launch gravis_bringup real.launch.py \
   "serial_device:=/host-dev/serial/by-id/$serial" robot_config:=/etc/gravis/robot.yaml \
-  "drive_enabled:=$drive" "width:=$width" "height:=$height" "fps:=$fps"
+  "drive_enabled:=$drive" "talk_enabled:=$talk" "talk_pcm:=$talk_pcm" \
+  "width:=$width" "height:=$height" "fps:=$fps"

@@ -12,6 +12,10 @@ def generate_launch_description():
         DeclareLaunchArgument("serial_device"),
         DeclareLaunchArgument("robot_config"),
         DeclareLaunchArgument("drive_enabled"),
+        DeclareLaunchArgument("talk_enabled", default_value="false"),
+        DeclareLaunchArgument("talk_pcm", default_value="null"),
+        DeclareLaunchArgument("http_address", default_value="0.0.0.0"),
+        DeclareLaunchArgument("public_origin", default_value=""),
         Node(
             package="gravis_driver", executable="driver", output="screen",
             parameters=[Arg("robot_config"), {
@@ -21,7 +25,13 @@ def generate_launch_description():
         ),
         Node(
             package="gravis_web", executable="gateway", output="screen",
-            parameters=[{"http_port": 8080, "video_port": 8081}],
+            parameters=[{
+                "http_port": 8080, "video_port": 8081,
+                "talk_enabled": ParameterValue(Arg("talk_enabled"), value_type=bool),
+                "talk_pcm": ParameterValue(Arg("talk_pcm"), value_type=str),
+                "http_address": ParameterValue(Arg("http_address"), value_type=str),
+                "public_origin": ParameterValue(Arg("public_origin"), value_type=str),
+            }],
         ),
         Node(
             package="web_video_server", executable="web_video_server", output="screen",

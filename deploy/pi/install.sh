@@ -18,6 +18,7 @@ docker build -t gravis-ros2:pi-base "$repo"
 docker build -f "$repo/deploy/pi/Dockerfile.camera" -t gravis-ros2:pi "$repo"
 
 install -d /etc/gravis
+install -d -o root -g root -m 700 /var/lib/gravis/tls
 if [[ ! -e /etc/gravis/robot.yaml ]]; then
   install -m 644 "$repo/src/gravis_bringup/config/pi.yaml" /etc/gravis/robot.yaml
 fi

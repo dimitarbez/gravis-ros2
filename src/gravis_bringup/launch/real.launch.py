@@ -2,9 +2,10 @@
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration as Arg
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration as Arg
 from launch_ros.actions import Node
 
 
@@ -30,12 +31,26 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument("robot_config", default_value=f"{share}/config/pi.yaml"),
         DeclareLaunchArgument("drive_enabled", default_value="false"),
+        DeclareLaunchArgument("talk_enabled", default_value="false"),
+        DeclareLaunchArgument("talk_pcm", default_value="plughw:CARD=Headphones,DEV=0"),
         DeclareLaunchArgument("width", default_value="640"),
         DeclareLaunchArgument("height", default_value="480"),
         DeclareLaunchArgument("fps", default_value="24"),
         OpaqueFunction(function=camera),
+        ExecuteProcess(
+            name="dashboard_https", condition=IfCondition(Arg("talk_enabled")),
+            cmd=["caddy", "run", "--config", f"{share}/config/Caddyfile", "--adapter", "caddyfile"],
+            additional_env={"XDG_DATA_HOME": "/var/lib/gravis"},
+            output="screen", respawn=True, respawn_delay=2.0,
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(f"{share}/launch/stack.launch.py"),
-            launch_arguments={key: Arg(key) for key in ("serial_device", "robot_config", "drive_enabled")}.items(),
+            launch_arguments={
+                **{key: Arg(key) for key in (
+                    "serial_device", "robot_config", "drive_enabled", "talk_enabled", "talk_pcm",
+                )},
+                "http_address": IfElseSubstitution(Arg("talk_enabled"), "127.0.0.1", "0.0.0.0"),
+                "public_origin": IfElseSubstitution(Arg("talk_enabled"), "https://10.42.0.1", ""),
+            }.items(),
         ),
     ])
