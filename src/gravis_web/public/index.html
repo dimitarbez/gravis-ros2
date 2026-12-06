@@ -2,99 +2,138 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <title>Gravis controls</title>
+  <meta name="theme-color" content="#141b16">
+  <title>Gravis · Robot controls</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
   <header class="top">
     <div class="shell top-row">
-      <h1>Gravis</h1>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1>Gravis <span>ROS 2</span></h1>
+      </div>
       <output id="link" class="indicator">Connecting</output>
+      <button id="show-shortcuts" class="shortcut-toggle" type="button" aria-label="Keyboard shortcuts" aria-haspopup="dialog">
+        <span>Shortcuts</span><span aria-hidden="true">?</span>
+      </button>
+      <button id="stop" class="stop" type="button" aria-keyshortcuts="Escape">
+        <span aria-hidden="true"></span>Stop <kbd aria-hidden="true">Esc</kbd>
+      </button>
     </div>
   </header>
+
   <main class="shell workspace">
-    <section aria-labelledby="camera-title">
-      <div class="heading">
-        <h2 id="camera-title">Camera</h2>
+    <section class="monitor" aria-labelledby="camera-title">
+      <div class="heading monitor-heading">
+        <h2 id="camera-title">Camera feed</h2>
         <div class="preview-actions">
           <output id="video-status" class="indicator">Waiting for video</output>
-          <button id="toggle-preview" type="button" aria-keyshortcuts="Q">Pause preview</button>
+          <button id="toggle-preview" class="preview-toggle" type="button" aria-keyshortcuts="Q">Pause preview</button>
         </div>
       </div>
       <div class="view">
         <img id="preview" alt="Robot camera preview" hidden>
-        <span id="video-message">Waiting for video</span>
+        <div id="video-placeholder" class="video-placeholder">
+          <span id="video-message">Waiting for video</span>
+        </div>
       </div>
-      <dl class="telemetry">
-        <div><dt>Battery</dt><dd id="battery">—</dd></div>
-        <div><dt>Temperature</dt><dd id="temperature">—</dd></div>
-        <div><dt>Humidity</dt><dd id="humidity">—</dd></div>
-        <div><dt>Requested aim</dt><dd id="aim">—</dd></div>
-      </dl>
     </section>
-    <aside class="controls" aria-label="Robot controls">
-      <section aria-labelledby="drive-title">
-        <div class="heading">
-          <h2 id="drive-title">Drive</h2>
-          <button id="stop" class="stop" type="button" aria-keyshortcuts="Escape">Stop</button>
+
+    <div class="station">
+      <div class="status-strip">
+        <dl class="telemetry" aria-label="Telemetry">
+          <div><dt>Battery</dt><dd id="battery">—</dd></div>
+          <div><dt>Temperature</dt><dd id="temperature">—</dd></div>
+          <div><dt>Humidity</dt><dd id="humidity">—</dd></div>
+        </dl>
+        <figure class="orientation">
+          <figcaption title="Requested camera aim">
+            <span class="sr-only">Requested </span>Yaw / pitch
+            <span id="aim">—</span>
+          </figcaption>
+          <canvas id="camera-model" width="360" height="216" aria-hidden="true"></canvas>
+        </figure>
+      </div>
+
+      <aside class="controls" aria-label="Robot controls">
+        <section id="aim-panel" class="control-panel" aria-labelledby="aim-title">
+          <div class="heading">
+            <h2 id="aim-title">Camera aim</h2>
+            <span class="control-hint">Tap or hold to aim</span>
+          </div>
+          <div class="aim-pad direction-pad">
+            <button class="up" type="button" data-aim="up" aria-label="Tilt up" aria-keyshortcuts="ArrowUp" disabled>↑</button>
+            <button class="left" type="button" data-aim="left" aria-label="Pan left" aria-keyshortcuts="ArrowLeft" disabled>←</button>
+            <button class="center" type="button" data-aim="center" disabled>Center</button>
+            <button class="right" type="button" data-aim="right" aria-label="Pan right" aria-keyshortcuts="ArrowRight" disabled>→</button>
+            <button class="down" type="button" data-aim="down" aria-label="Tilt down" aria-keyshortcuts="ArrowDown" disabled>↓</button>
+          </div>
+        </section>
+
+        <section id="drive-panel" class="control-panel" aria-labelledby="drive-title">
+          <div class="heading">
+            <h2 id="drive-title">Drive</h2>
+            <output id="drive-state" class="indicator">Driving disabled</output>
+          </div>
+          <div class="drive-pad direction-pad" aria-label="Hold a direction to drive">
+            <button type="button" class="up" data-drive="1" aria-label="Forward (W)" aria-keyshortcuts="W" disabled>↑ <kbd>W</kbd></button>
+            <button type="button" class="left" data-drive="3" aria-label="Left (A)" aria-keyshortcuts="A" disabled>← <kbd>A</kbd></button>
+            <button type="button" class="down" data-drive="2" aria-label="Reverse (S)" aria-keyshortcuts="S" disabled>↓ <kbd>S</kbd></button>
+            <button type="button" class="right" data-drive="4" aria-label="Right (D)" aria-keyshortcuts="D" disabled>→ <kbd>D</kbd></button>
+          </div>
+        </section>
+
+        <div class="speed-row">
+          <span class="speed-title" aria-hidden="true">Speed <span>PWM</span></span>
+          <fieldset class="speed">
+            <legend class="sr-only">Speed (PWM)</legend>
+            <label><input type="radio" name="speed" value="50" checked><span>50</span></label>
+            <label><input type="radio" name="speed" value="100"><span>100</span></label>
+            <label><input type="radio" name="speed" value="150"><span>150</span></label>
+            <label><input type="radio" name="speed" value="200"><span>200</span></label>
+            <label><input type="radio" name="speed" value="255"><span>255</span></label>
+          </fieldset>
         </div>
-        <output id="drive-state" class="hint">Driving disabled</output>
-        <div class="drive-pad" aria-label="Hold a direction to drive">
-          <button type="button" class="up" data-drive="1" aria-label="Forward (W)" disabled>↑ <kbd>W</kbd></button>
-          <button type="button" class="left" data-drive="3" aria-label="Left (A)" disabled>← <kbd>A</kbd></button>
-          <button type="button" class="down" data-drive="2" aria-label="Reverse (S)" disabled>↓ <kbd>S</kbd></button>
-          <button type="button" class="right" data-drive="4" aria-label="Right (D)" disabled>→ <kbd>D</kbd></button>
-        </div>
-        <fieldset class="speed">
-          <legend>Speed (PWM)</legend>
-          <label><input type="radio" name="speed" value="50" checked><span>50</span></label>
-          <label><input type="radio" name="speed" value="100"><span>100</span></label>
-          <label><input type="radio" name="speed" value="150"><span>150</span></label>
-          <label><input type="radio" name="speed" value="200"><span>200</span></label>
-          <label><input type="radio" name="speed" value="255"><span>255</span></label>
-        </fieldset>
-      </section>
-      <section aria-labelledby="aim-title">
-        <div class="heading"><h2 id="aim-title">Camera aim</h2></div>
-        <div class="aim-pad">
-          <button type="button" data-aim="left" aria-label="Pan left" disabled>←</button>
-          <button type="button" data-aim="up" aria-label="Tilt up" disabled>↑</button>
-          <button type="button" data-aim="down" aria-label="Tilt down" disabled>↓</button>
-          <button type="button" data-aim="right" aria-label="Pan right" disabled>→</button>
-          <button type="button" data-aim="center" disabled>Center</button>
-        </div>
-      </section>
-      <section aria-labelledby="lights-title">
-        <div class="heading"><h2 id="lights-title">Lights</h2></div>
-        <div class="light-colors">
-          <label>Front <input type="color" id="front" value="#ffffff" disabled></label>
-          <label>Rear <input type="color" id="rear" value="#ff0000" disabled></label>
-          <button type="button" data-light="3" disabled>On</button>
-          <button type="button" data-light="4" disabled>All off</button>
-        </div>
-        <div class="light-animations" id="animations" hidden>
-          <label for="animation" class="sr-only">Animation</label>
-          <select id="animation"></select>
-          <button type="button" data-light="5" disabled>Play</button>
-          <button type="button" data-light="6" aria-keyshortcuts="X" disabled>Stop animation</button>
-        </div>
-      </section>
-      <details class="shortcuts">
-        <summary>Keyboard shortcuts</summary>
-        <ul>
-          <li><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> Hold to drive</li>
-          <li><kbd>1</kbd>–<kbd>5</kbd> Set speed · <kbd>Esc</kbd> Stop</li>
-          <li><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> Tap or hold to aim · Center resets aim to 0° / 0°</li>
-          <li><kbd>Q</kbd> Pause or resume preview</li>
-          <li><kbd>L</kbd> Toggle lights · <kbd>X</kbd> Stop animation</li>
-          <li>Animations <span id="animation-shortcuts">unavailable on this controller</span></li>
-          <li><kbd>Z</kbd> <kbd>C</kbd> Hard turns and <kbd>O</kbd> <kbd>P</kbd> arm height require firmware support.</li>
-        </ul>
-      </details>
-    </aside>
+
+        <section id="lights-panel" class="control-panel" aria-labelledby="lights-title">
+          <div class="heading">
+            <h2 id="lights-title">Lights</h2>
+            <span id="light-state" class="control-hint">—</span>
+          </div>
+          <div class="light-colors">
+            <label>Front <input type="color" id="front" value="#ffffff" disabled></label>
+            <label>Rear <input type="color" id="rear" value="#ff0000" disabled></label>
+            <button type="button" data-light="3" disabled>On</button>
+            <button type="button" data-light="4" disabled>All off</button>
+          </div>
+          <div class="light-animations" id="animations" hidden>
+            <label for="animation" class="sr-only">Animation</label>
+            <select id="animation"></select>
+            <button type="button" data-light="5" disabled>Play</button>
+            <button type="button" data-light="6" aria-keyshortcuts="X" disabled>Stop animation</button>
+          </div>
+        </section>
+      </aside>
+    </div>
   </main>
+  <dialog id="shortcuts" class="shortcuts" aria-labelledby="shortcuts-title">
+    <div class="heading">
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <form method="dialog"><button type="submit" autofocus>Close</button></form>
+    </div>
+    <ul>
+      <li><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> Hold to drive</li>
+      <li><kbd>1</kbd>–<kbd>5</kbd> Set speed · <kbd>Esc</kbd> Stop</li>
+      <li><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> Tap or hold to aim · Center resets aim to 0° / 0°</li>
+      <li><kbd>Q</kbd> Pause or resume preview</li>
+      <li><kbd>L</kbd> Toggle lights · <kbd>X</kbd> Stop animation</li>
+      <li>Animations <span id="animation-shortcuts">unavailable on this controller</span></li>
+      <li><kbd>Z</kbd> <kbd>C</kbd> Hard turns and <kbd>O</kbd> <kbd>P</kbd> arm height require firmware support.</li>
+    </ul>
+  </dialog>
 </body>
 </html>

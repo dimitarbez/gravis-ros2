@@ -18,7 +18,10 @@ const animationKeys = Object.fromEntries(
 );
 const animationSelect = byId("animation");
 const animationShortcuts = byId("animation-shortcuts");
+const shortcuts = byId("shortcuts");
 const previewButton = byId("toggle-preview");
+const cameraModel = byId("camera-model").getContext("2d");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const lightsOn = 3;
 const lightsOff = 4;
 const startAnimation = 5;
@@ -35,6 +38,10 @@ let videoController;
 let videoRetry;
 let previewPaused = false;
 let lastStatus = 0;
+let controlOffline = false;
+let modelPose = { yaw: 0, pitch: 0 };
+let modelTarget;
+let modelAnimation;
 
 function send(message) {
   if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 2048) return false;
@@ -87,12 +94,15 @@ function startAiming(direction, input) {
   if (!state?.ready || document.hidden || aimHold?.input === input) return;
   stopAiming();
   requestedAim(direction);
-  aimHold = { input, timer: setInterval(() => requestedAim(direction), 150) };
+  const button = aimButtons.find((control) => control.dataset.aim === direction);
+  button.dataset.held = "true";
+  aimHold = { input, button, timer: setInterval(() => requestedAim(direction), 150) };
 }
 
 function stopAiming(input = aimHold?.input) {
   if (aimHold && aimHold.input === input) {
     clearInterval(aimHold.timer);
+    aimHold.button.dataset.held = "false";
     aimHold = undefined;
   }
 }
@@ -125,25 +135,157 @@ function describeAnimationShortcuts(options) {
   ].filter(Boolean).join(" · ");
 }
 
-function sample(value, freshness, units) {
-  if (!freshness) return "—";
-  return value.toFixed(1) + units + (freshness === 2 ? " · stale" : "");
+function updateText(element, label) {
+  if (element.textContent !== label) element.textContent = label;
+}
+
+function renderSample(id, value, freshness, units) {
+  const element = byId(id);
+  updateText(element, freshness ? value.toFixed(1) + units + (freshness === 2 ? " · stale" : "") : "—");
+  element.dataset.freshness = freshness ?? 0;
+}
+
+function drawCamera(yaw, pitch, requested) {
+  if (!cameraModel) return;
+  const context = cameraModel;
+  context.setTransform(2, 0, 0, 2, 0, 0);
+  context.clearRect(0, 0, 180, 108);
+  const project = ([x, y, z]) => [90 + 1.08 * x + .7 * z, 52 - .97 * y - .23 * x + .33 * z];
+  const cosYaw = Math.cos(yaw);
+  const sinYaw = Math.sin(yaw);
+  const cosPitch = Math.cos(pitch);
+  const sinPitch = Math.sin(pitch);
+  const turn = ([x, y, z]) => {
+    const tilted = z * cosPitch - y * sinPitch;
+    return [x * cosYaw + tilted * sinYaw, 26 + y * cosPitch + z * sinPitch, tilted * cosYaw - x * sinYaw];
+  };
+  const path = (points, color, fill) => {
+    context.beginPath();
+    points.map(project).forEach(([x, y], index) => {
+      if (index === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    });
+    if (fill) {
+      context.closePath();
+      context.fillStyle = fill;
+      context.fill();
+    }
+    context.strokeStyle = color;
+    context.stroke();
+  };
+
+  const circle = Array.from({ length: 24 }, (_, index) => {
+    const angle = index * Math.PI / 12;
+    return [Math.cos(angle), Math.sin(angle)];
+  });
+  const tread = [[-11, -38], [-8, -31], [-8, 30], [-13, 40], [-22, 38], [-26, 29], [-26, -30], [-21, -38]];
+  const drawTrack = (outerX, innerX) => {
+    const outer = tread.map(([y, z]) => [outerX, y, z]);
+    const inner = tread.map(([y, z]) => [innerX, y, z]);
+    path(inner, "#465c43", "#172019");
+    path([inner[1], inner[2], inner[3], outer[3], outer[2], outer[1]], "#557150", "#283b28");
+    path(outer, "#64825c", "#18271c");
+    for (const axle of [-25, -8, 9, 26]) {
+      path(circle.map(([up, forward]) => [outerX, -17 + 5.5 * up, axle + 6.5 * forward]), "#587653", "#213323");
+    }
+    path([outer[3], inner[3], inner[4], outer[4]], "#557150", "#233126");
+  };
+
+  // The hull and tracks are fixed. Only the camera above the roof uses the aim transform.
+  context.lineWidth = 1;
+  drawTrack(40, 28);
+  const roof = [[-24, -3, -27], [24, -3, -27], [24, -3, 25], [-24, -3, 25]];
+  const hull = [[-28, -17, -36], [28, -17, -36], [28, -17, 39], [-28, -17, 39]];
+  path([roof[0], roof[3], hull[3], hull[0]], "#68845e", "#243627");
+  path([roof[3], roof[2], hull[2], hull[3]], "#78956a", "#2c412c");
+  path(roof, "#76966a", "#25382a");
+  path([[-18, -3, -21], [18, -3, -21]], "#4d694a");
+  path([[-14, -9, 31], [14, -9, 31]], "#88a571");
+  drawTrack(-40, -28);
+
+  const mount = (height, radius, fill) => {
+    path(circle.map(([x, z]) => [x * radius, height, z * radius]), "#8ebc7a", fill);
+  };
+  mount(-2, 10, "#243627");
+  mount(2, 9, "#314b34");
+  path([[-3, 2, 0], [3, 2, 0], [3, 26, 0], [-3, 26, 0]], "#89b575", "#263e2d");
+
+  const box = (width, height, back, front, color) => {
+    const outline = (depth) => [
+      [-width, -height, depth], [width, -height, depth], [width, height, depth], [-width, height, depth],
+    ];
+    const rear = outline(back);
+    const face = outline(front);
+    path(rear.map(turn), color, "#26462e");
+    face.forEach((corner, index) => path([rear[index], corner].map(turn), color));
+    path(face.map(turn), color, "#26462e");
+  };
+  const frame = requested ? "#abdf8b" : "#759569";
+  const lens = requested ? "#d0f6b0" : "#8ca881";
+  context.lineWidth = 1.2;
+  box(16, 8, -10, 12, frame);
+  box(8, 5, 12, 17, lens);
+  path([[0, 0, 17], [0, 0, 26]].map(turn), lens);
+  path([[-2.5, 0, 23], [0, 0, 26], [2.5, 0, 23]].map(turn), lens);
+}
+
+function renderAim() {
+  const hasAim = Boolean(state?.aimRequested);
+  const yaw = hasAim ? state.yaw - state.yawCenter : 0;
+  const pitch = hasAim ? state.pitch - state.pitchCenter : 0;
+  const requested = hasAim && state.ready;
+  const aim = byId("aim");
+  updateText(aim, hasAim ? `${yaw}° / ${pitch}°` : "—");
+  aim.dataset.ready = requested;
+  // The step signs convert servo offsets to the directions seen by the operator.
+  const target = {
+    yaw: -yaw * Math.sign(state?.yawLeftStep ?? 1) * Math.PI / 180,
+    pitch: pitch * Math.sign(state?.pitchUpStep ?? 1) * Math.PI / 180,
+    requested,
+  };
+  if (modelTarget?.yaw === target.yaw && modelTarget.pitch === target.pitch &&
+      modelTarget.requested === requested) return;
+  cancelAnimationFrame(modelAnimation);
+  const animate = modelTarget && requested && !reducedMotion.matches;
+  modelTarget = target;
+  if (!animate) {
+    modelPose = target;
+    drawCamera(target.yaw, target.pitch, requested);
+    return;
+  }
+  const from = modelPose;
+  const start = performance.now();
+  function frame(now) {
+    const t = Math.min(1, Math.max(0, (now - start) / 140));
+    const progress = 1 - (1 - t) ** 2;
+    modelPose = {
+      yaw: from.yaw + (target.yaw - from.yaw) * progress,
+      pitch: from.pitch + (target.pitch - from.pitch) * progress,
+    };
+    drawCamera(modelPose.yaw, modelPose.pitch, requested);
+    if (t < 1) modelAnimation = requestAnimationFrame(frame);
+  }
+  modelAnimation = requestAnimationFrame(frame);
 }
 
 function render() {
   const link = byId("link");
   const ready = Boolean(state?.ready);
-  link.textContent = state?.batteryLow ? "Low battery" : state?.controller ?? "Connecting";
+  updateText(link, controlOffline ? "Control offline" :
+    state?.batteryLow ? "Low battery" : state?.controller ?? "Connecting");
   link.dataset.live = ready && !state.batteryLow;
   link.dataset.alarm = Boolean(state?.batteryLow);
-  byId("battery").textContent = sample(state?.battery, state?.batteryState, " V");
-  byId("temperature").textContent = sample(state?.temperature, state?.dhtState, " °C");
-  byId("humidity").textContent = sample(state?.humidity, state?.dhtState, "%");
-  byId("aim").textContent = state?.aimRequested ?
-    `${state.yaw - state.yawCenter}° / ${state.pitch - state.pitchCenter}°` : "—";
+  renderSample("battery", state?.battery, state?.batteryState, " V");
+  byId("battery").dataset.alarm = Boolean(state?.batteryLow);
+  renderSample("temperature", state?.temperature, state?.dhtState, " °C");
+  renderSample("humidity", state?.humidity, state?.dhtState, "%");
+  renderAim();
   const enabled = Boolean(state?.driveEnabled && !state.driveBusy);
-  byId("drive-state").textContent = state?.driveBusy ? "Another device is driving" :
-    enabled ? (active ? "Driving" : "Hold a direction to drive") : "Driving disabled";
+  const driveState = byId("drive-state");
+  updateText(driveState, state?.driveBusy ? "Another device is driving" :
+    enabled ? (active ? "Driving" : "Hold to drive") : "Driving disabled");
+  driveState.dataset.live = enabled;
+  driveState.dataset.alarm = Boolean(state?.driveBusy);
   driveButtons.forEach((button) => { button.disabled = !enabled; });
   [...aimButtons, ...lightButtons, ...colorInputs].forEach((control) => { control.disabled = !ready; });
   const options = state?.animations ?? [];
@@ -155,6 +297,10 @@ function render() {
     animationShortcuts.textContent = describeAnimationShortcuts(options);
   }
   byId("animations").hidden = options.length === 0;
+  animationSelect.disabled = !ready;
+  const lit = ready && state.lightsRequested && [...state.front, ...state.rear].some(Boolean);
+  updateText(byId("light-state"), ready && state.animation ?
+    animations[state.animation]?.label ?? state.animation : ready ? (lit ? "On" : "Off") : "—");
   if (state?.lightsRequested) {
     for (const side of ["front", "rear"]) {
       const input = byId(side);
@@ -170,6 +316,7 @@ function connect() {
   lastStatus = 0;
   socket = new WebSocket("ws://" + location.host + "/control");
   socket.addEventListener("message", (event) => {
+    controlOffline = false;
     lastStatus = performance.now();
     const next = JSON.parse(event.data);
     if (!next.ready || next.generation !== state?.generation) {
@@ -195,6 +342,7 @@ function connect() {
     render();
   });
   socket.addEventListener("close", () => {
+    controlOffline = true;
     release();
     stopAiming();
     pendingAim = undefined;
@@ -232,6 +380,7 @@ window.addEventListener("keydown", (event) => {
     release(true);
     return;
   }
+  if (shortcuts.open) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.closest("input:not([type=radio]), select, textarea, [contenteditable]")) return;
   if (aimKeys[event.code] && !event.target.matches('input[type="radio"]')) {
@@ -271,6 +420,11 @@ function releaseInputs() {
   release();
   stopAiming();
 }
+
+byId("show-shortcuts").addEventListener("click", () => {
+  releaseInputs();
+  shortcuts.showModal();
+});
 window.addEventListener("blur", releaseInputs);
 window.addEventListener("pagehide", releaseInputs);
 document.addEventListener("visibilitychange", () => { if (document.hidden) releaseInputs(); });
@@ -318,10 +472,11 @@ function togglePreview() {
 function renderVideo() {
   const fresh = lastFrame > 0 && performance.now() - lastFrame < 2000 && state?.video !== "Video stale";
   const label = previewPaused ? "Paused" : fresh ? "Live" : lastFrame ? "Video stale" : "Waiting for video";
-  byId("video-status").textContent = label;
+  updateText(byId("video-status"), label);
   byId("video-status").dataset.live = fresh;
-  byId("video-message").textContent = label;
-  byId("video-message").hidden = fresh;
+  byId("video-status").dataset.alarm = label === "Video stale";
+  updateText(byId("video-message"), label);
+  byId("video-placeholder").hidden = fresh;
   byId("preview").hidden = !fresh;
 }
 
@@ -389,6 +544,7 @@ async function video() {
   }
 }
 
+render();
 connect();
 video();
 setInterval(renderVideo, 250);
