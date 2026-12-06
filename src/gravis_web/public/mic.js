@@ -1,6 +1,10 @@
 const button = document.getElementById("toggle-mic");
 const label = document.getElementById("mic-label");
 const status = document.getElementById("mic-status");
+const volumeControl = document.getElementById("mic-volume-control");
+const volume = document.getElementById("mic-volume");
+const volumeValue = document.getElementById("mic-volume-value");
+const volumeKey = "gravis.micVolume";
 const maxBufferedBytes = 4 * 640;
 let session;
 let enabled = false;
@@ -13,7 +17,14 @@ export function setTalkEnabled(available) {
   if (enabled === available) return;
   enabled = available;
   button.hidden = !enabled;
+  volumeControl.hidden = !enabled;
   if (!enabled) stop();
+}
+
+function showVolume() {
+  const percent = `${volume.value}%`;
+  volumeValue.value = percent;
+  volume.setAttribute("aria-valuetext", percent);
 }
 
 function show(message, live = false) {
@@ -76,7 +87,10 @@ async function start() {
     });
     const worklet = new AudioWorkletNode(context, "gravis-mic", { outputChannelCount: [1] });
     active.worklet = worklet;
-    context.createMediaStreamSource(stream).connect(worklet).connect(context.destination);
+    const gain = context.createGain();
+    gain.gain.value = volume.valueAsNumber / 100;
+    active.gain = gain.gain;
+    context.createMediaStreamSource(stream).connect(gain).connect(worklet).connect(context.destination);
     const socket = new WebSocket(webSocketUrl("/talk"));
     active.socket = socket;
     watchConnection(active, 5000);
@@ -120,6 +134,31 @@ async function start() {
     stop(messages[error.name] ?? "Could not start the mic");
   }
 }
+
+try {
+  const saved = localStorage.getItem(volumeKey);
+  if (saved !== null) volume.value = saved;
+} catch {
+  // The current volume still works when storage is unavailable.
+}
+showVolume();
+
+volume.addEventListener("input", () => {
+  showVolume();
+  if (session?.gain) {
+    const now = session.context.currentTime;
+    const target = volume.valueAsNumber / 100;
+    session.gain.cancelScheduledValues(now);
+    session.gain.setTargetAtTime(target, now, 0.005);
+    // Land on exact silence after the exponential ramp has settled.
+    if (target === 0) session.gain.setValueAtTime(0, now + 0.065);
+  }
+  try {
+    localStorage.setItem(volumeKey, volume.value);
+  } catch {
+    // The current volume still works when storage is unavailable.
+  }
+});
 
 button.addEventListener("click", () => {
   if (session) stop();

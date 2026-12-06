@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 import rclpy
@@ -96,6 +97,18 @@ class Bench:
         assert self.status.humidity == 53.0
         assert self.status.temperature == 22.5
 
+        # The gateway has had no browser or control connections since launch.
+        initial = self.wait_for_history(lambda history: history["battery"] and history["dht"])
+        assert initial["replace"]
+        assert [self.status.battery_observed_ns // 1_000_000, 12.0] in initial["battery"]
+        assert [self.status.dht_observed_ns // 1_000_000, 22.5, 53.0] in initial["dht"]
+        for key in ("battery", "dht"):
+            timestamps = [event[0] for event in initial[key]]
+            assert len(set(timestamps)) == len(timestamps) and max(timestamps) <= initial["nowMs"]
+        invalid = self.telemetry_history("expired-process-0")
+        assert invalid["replace"]
+        assert invalid["battery"][:len(initial["battery"])] == initial["battery"]
+
         with urllib.request.urlopen("http://127.0.0.1:8080/", timeout=3) as response:
             assert b"Gravis" in response.read()
         with self.live_stream("application/octet-stream"):
@@ -111,6 +124,22 @@ class Bench:
                 done.set()
                 stream.join(timeout=5)
         print(f"Fake integration passed. Slowest explicit stop reached serial in {self.max_stop_ms:.1f} ms.")
+
+    @staticmethod
+    def telemetry_history(after=None):
+        query = "" if after is None else "?" + urllib.parse.urlencode({"after": after})
+        with urllib.request.urlopen("http://127.0.0.1:8080/telemetry-history" + query, timeout=3) as response:
+            assert response.headers.get_content_type() == "application/json"
+            return json.load(response)
+
+    def wait_for_history(self, condition, after=None, timeout=8):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            history = self.telemetry_history(after)
+            if condition(history):
+                return history
+            rclpy.spin_once(self.node, timeout_sec=0.05)
+        raise AssertionError(f"Telemetry condition not met: {history}")
 
     @staticmethod
     @contextmanager
@@ -222,6 +251,7 @@ class Bench:
         print("Hardware PWM camera protocol passed, including retry, clamping and Center refresh.")
 
     def check_faults(self):
+        before_fault = self.telemetry_history()
         started = time.monotonic_ns()
         self.inject(dht_reply=None, telemetry_delay_ms=600)
         self.wait(lambda: self.has("read:dht", started), "DHT request missing")
@@ -234,6 +264,12 @@ class Bench:
         self.command(DriveCommand.RENEW, hold)
         self.wait(lambda: self.status.dht_state == RobotStatus.SAMPLE_STALE, "missing DHT was not stale")
         assert not self.has("motor:forward", after_stop)
+        fault = self.wait_for_history(
+            lambda history: history["battery"] and any(t is None and h is None for _, t, h in history["dht"]),
+            after=before_fault["cursor"])
+        assert not fault["replace"]
+        assert all(voltage == 12.0 for _, voltage in fault["battery"])
+        assert self.telemetry_history()["dht"][:len(before_fault["dht"])] == before_fault["dht"]
 
         self.inject(battery_reply="Battery Voltage: NaN", dht_reply="humidity:140%|temperature:22.50c")
         self.wait(lambda: self.status.battery_state == RobotStatus.SAMPLE_STALE, "malformed battery was not stale")
@@ -247,17 +283,38 @@ class Bench:
         self.wait(lambda: self.status.battery_state == self.status.dht_state == RobotStatus.FRESH,
                   "valid telemetry did not recover")
 
+        def recovered(history):
+            return (history["battery"] and history["dht"] and
+                    history["battery"][-1][1] == 12.0 and history["dht"][-1][1:] == [22.5, 53.0])
+
+        before_battery_fault = self.wait_for_history(recovered)
+        self.inject(battery_reply=None)
+        self.wait(lambda: self.status.link == RobotStatus.STALE, "missing battery did not make controls stale")
+        stale_at = time.monotonic_ns() // 1_000_000
+        battery_fault = self.wait_for_history(
+            lambda history: history["dht"] and history["dht"][-1][0] >= stale_at,
+            after=before_battery_fault["cursor"])
+        assert not battery_fault["replace"] and battery_fault["battery"][-1][1] is None
+        assert all((temperature, humidity) == (22.5, 53.0) for _, temperature, humidity in battery_fault["dht"])
+        self.inject()
+        self.wait(lambda: self.status.link == RobotStatus.READY, "battery did not recover after going stale")
+
+        before_disconnect = self.wait_for_history(recovered)
         started = time.monotonic_ns()
         generation = self.status.generation
         self.command(DriveCommand.PRESS, started, direction=DriveCommand.RIGHT)
         self.wait(lambda: self.has("motor:right", started), "second press did not reach serial")
         self.inject(disconnect=True)
         self.wait(lambda: self.status.link == RobotStatus.DISCONNECTED, "missing disconnect status")
+        gaps = self.wait_for_history(lambda history: history["battery"] and history["dht"],
+                                     after=before_disconnect["cursor"])
+        assert not gaps["replace"] and gaps["battery"][-1][1] is None and gaps["dht"][-1][1:] == [None, None]
         self.command(DriveCommand.RENEW, started, generation, direction=DriveCommand.RIGHT)
         self.inject()
         self.wait(lambda: self.status.link == RobotStatus.READY, "reconnect did not become ready")
         assert self.status.generation != generation
         assert not self.status.drive_held
+        self.wait_for_history(recovered, after=gaps["cursor"])
         reconnected = time.monotonic_ns()
         self.command(DriveCommand.PRESS, reconnected, generation)
         self.wait(lambda: time.monotonic_ns() > reconnected + 350_000_000, "replay window failed")

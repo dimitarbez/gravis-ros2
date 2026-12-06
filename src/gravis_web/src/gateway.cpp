@@ -28,6 +28,7 @@
 
 #include "speaker.hpp"
 #include "talk.hpp"
+#include "telemetry_history.hpp"
 
 namespace {
 namespace net = boost::asio;
@@ -89,10 +90,15 @@ public:
     status_sub_ = create_subscription<Status>(
       "/gravis/status", rclcpp::QoS(1).transient_local(),
       [this](const Status & status) {
-        std::lock_guard<std::mutex> guard(mutex_);
-        status_ = status;
-        last_status_ = Clock::now();
+        const auto now = Clock::now();
+        {
+          std::lock_guard<std::mutex> guard(mutex_);
+          status_ = status;
+          last_status_ = now;
+        }
+        history_.observe(status, now);
       });
+    history_timer_ = create_wall_timer(100ms, [this] { history_.maintain(Clock::now()); });
     frame_sub_ = create_subscription<sensor_msgs::msg::Image>(
       "/camera/image_raw", rclcpp::SensorDataQoS(),
       [this](sensor_msgs::msg::Image::ConstSharedPtr) { frame_ns_ = ns(Clock::now()); });
@@ -108,8 +114,10 @@ public:
   Controller controller()
   {
     std::lock_guard<std::mutex> guard(mutex_);
-    return {status_, last_status_ != Time{} && Clock::now() - last_status_ < 750ms};
+    return {status_, last_status_ != Time{} && Clock::now() - last_status_ < controller_timeout};
   }
+
+  Json telemetry_history(std::string_view after) { return history_.snapshot(after); }
 
   std::string video_state() const
   {
@@ -175,12 +183,14 @@ private:
   std::mutex mutex_;
   Status status_;
   Time last_status_{};
+  TelemetryHistory history_;
   std::atomic<int64_t> frame_ns_{0};
   rclcpp::Publisher<Drive>::SharedPtr drive_pub_;
   rclcpp::Subscription<Status>::SharedPtr status_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr frame_sub_;
   rclcpp::Client<Aim>::SharedPtr aim_;
   rclcpp::Client<Lights>::SharedPtr lights_;
+  rclcpp::TimerBase::SharedPtr history_timer_;
   rclcpp::TimerBase::SharedPtr prune_;
 };
 
@@ -542,6 +552,8 @@ Assets load_assets()
     {"/", {"index.html", "text/html; charset=utf-8"}},
     {"/app.js", {"app.js", "text/javascript; charset=utf-8"}},
     {"/mic.js", {"mic.js", "text/javascript; charset=utf-8"}},
+    {"/picture.js", {"picture.js", "text/javascript; charset=utf-8"}},
+    {"/telemetry.js", {"telemetry.js", "text/javascript; charset=utf-8"}},
     {"/mic-worklet.js", {"mic-worklet.js", "text/javascript; charset=utf-8"}},
     {"/style.css", {"style.css", "text/css; charset=utf-8"}}
   };
@@ -561,7 +573,7 @@ class Http final : public std::enable_shared_from_this<Http>
 {
 public:
   Http(
-    tcp::socket socket, Control & control, const Assets & assets, const Gateway & gateway,
+    tcp::socket socket, Control & control, const Assets & assets, Gateway & gateway,
     std::shared_ptr<Speaker> speaker, uint64_t session)
   : stream_(std::move(socket)), control_(control), assets_(assets), gateway_(gateway),
     speaker_(std::move(speaker)), session_(session)
@@ -582,6 +594,8 @@ public:
 private:
   void route(const Request & request)
   {
+    constexpr std::string_view history_path = "/telemetry-history";
+    constexpr std::string_view history_query = "/telemetry-history?after=";
     const std::string target(request.target());
     if (request.method() != http::verb::get) {
       send(http::status::method_not_allowed, "text/plain", "Method not allowed", request.version());
@@ -599,6 +613,10 @@ private:
     } else if (target == "/video.mjpg") {
       const bool as_bytes = request[http::field::accept] == "application/octet-stream";
       std::make_shared<Video>(std::move(stream_), gateway_.video_port, as_bytes)->run();
+    } else if (target == history_path || target.find(history_query) == 0) {
+      const auto after = target == history_path ? std::string_view{} :
+        std::string_view(target).substr(history_query.size());
+      send(http::status::ok, "application/json", gateway_.telemetry_history(after).dump(), request.version());
     } else if (const auto found = assets_.find(target); found != assets_.end()) {
       send(http::status::ok, found->second.type, found->second.content, request.version());
     } else {
@@ -621,7 +639,7 @@ private:
   beast::tcp_stream stream_;
   Control & control_;
   const Assets & assets_;
-  const Gateway & gateway_;
+  Gateway & gateway_;
   std::shared_ptr<Speaker> speaker_;
   uint64_t session_;
   beast::flat_buffer buffer_;
@@ -655,7 +673,7 @@ private:
 
   Control control_;
   Assets assets_;
-  const Gateway & gateway_;
+  Gateway & gateway_;
   std::shared_ptr<Speaker> speaker_;
   tcp::acceptor acceptor_;
   uint64_t sessions_ = 0;

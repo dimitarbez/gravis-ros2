@@ -1,4 +1,6 @@
 import { setTalkEnabled, webSocketUrl } from "./mic.js";
+import { createPictureControls } from "./picture.js";
+import { batteryEstimate, setupTelemetryHistory } from "./telemetry.js";
 
 const byId = (id) => document.getElementById(id);
 const driveButtons = [...document.querySelectorAll("[data-drive]")];
@@ -21,7 +23,9 @@ const animationKeys = Object.fromEntries(
 const animationSelect = byId("animation");
 const animationShortcuts = byId("animation-shortcuts");
 const shortcuts = byId("shortcuts");
+const telemetryHistory = byId("telemetry-history-dialog");
 const previewButton = byId("toggle-preview");
+const picture = createPictureControls();
 const cameraModel = byId("camera-model").getContext("2d");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const lightsOn = 3;
@@ -36,6 +40,7 @@ let pendingAim;
 let animationOptions;
 let lastFrame = 0;
 let videoUrl;
+let videoBlob;
 let videoController;
 let videoRetry;
 let previewPaused = false;
@@ -141,10 +146,11 @@ function updateText(element, label) {
   if (element.textContent !== label) element.textContent = label;
 }
 
-function renderSample(id, value, freshness, units) {
+function renderSample(id, value, freshness, units, freshSuffix = "") {
   const element = byId(id);
-  updateText(element, freshness ? value.toFixed(1) + units + (freshness === 2 ? " · stale" : "") : "—");
-  element.dataset.freshness = freshness ?? 0;
+  const available = freshness && Number.isFinite(value);
+  updateText(element, available ? value.toFixed(1) + units + (freshness === 2 ? " · stale" : freshSuffix) : "—");
+  element.dataset.freshness = available ? freshness : 0;
 }
 
 function drawCamera(yaw, pitch, requested) {
@@ -278,7 +284,9 @@ function render() {
     state?.batteryLow ? "Low battery" : state?.controller ?? "Connecting");
   link.dataset.live = ready && !state.batteryLow;
   link.dataset.alarm = Boolean(state?.batteryLow);
-  renderSample("battery", state?.battery, state?.batteryState, " V");
+  const estimate = state?.batteryState === 1 && Number.isFinite(state.battery) ?
+    ` · Est. ${batteryEstimate(state.battery)}%` : "";
+  renderSample("battery", state?.battery, state?.batteryState, " V", estimate);
   byId("battery").dataset.alarm = Boolean(state?.batteryLow);
   renderSample("temperature", state?.temperature, state?.dhtState, " °C");
   renderSample("humidity", state?.humidity, state?.dhtState, "%");
@@ -318,6 +326,7 @@ function render() {
 function connect() {
   lastStatus = 0;
   socket = new WebSocket(webSocketUrl("/control"));
+  socket.addEventListener("open", refreshHistory);
   socket.addEventListener("message", (event) => {
     controlOffline = false;
     lastStatus = performance.now();
@@ -383,7 +392,7 @@ window.addEventListener("keydown", (event) => {
     release(true);
     return;
   }
-  if (shortcuts.open) return;
+  if (shortcuts.open || telemetryHistory.open) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.closest("input:not([type=radio]), select, textarea, [contenteditable]")) return;
   if (aimKeys[event.code] && !event.target.matches('input[type="radio"]')) {
@@ -466,6 +475,7 @@ function togglePreview() {
     byId("preview").removeAttribute("src");
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     videoUrl = undefined;
+    videoBlob = undefined;
   } else if (!videoController) {
     video();
   }
@@ -481,6 +491,7 @@ function renderVideo() {
   updateText(byId("video-message"), label);
   byId("video-placeholder").hidden = fresh;
   byId("preview").hidden = !fresh;
+  picture.setFrame(fresh && !previewPaused ? videoBlob : undefined, lastFrame + 2000);
 }
 
 function headerEnd(bytes) {
@@ -526,7 +537,8 @@ async function video() {
           pending = pending.subarray(end + 4);
         }
         if (pending.length < length) break;
-        const nextUrl = URL.createObjectURL(new Blob([pending.subarray(0, length)], { type: "image/jpeg" }));
+        videoBlob = new Blob([pending.subarray(0, length)], { type: "image/jpeg" });
+        const nextUrl = URL.createObjectURL(videoBlob);
         byId("preview").src = nextUrl;
         if (videoUrl) URL.revokeObjectURL(videoUrl);
         videoUrl = nextUrl;
@@ -547,6 +559,7 @@ async function video() {
   }
 }
 
+const refreshHistory = setupTelemetryHistory(releaseInputs);
 render();
 connect();
 video();

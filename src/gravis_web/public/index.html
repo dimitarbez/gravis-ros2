@@ -28,39 +28,81 @@
 
   <main class="shell workspace">
     <section class="monitor" aria-labelledby="camera-title">
-      <div class="monitor-overlay">
-        <div class="heading monitor-heading">
-          <h2 id="camera-title">Camera feed</h2>
-          <div class="preview-actions">
-            <output id="video-status" class="indicator">Waiting for video</output>
-            <button id="toggle-preview" class="preview-toggle" type="button" aria-keyshortcuts="Q">Pause preview</button>
-            <button id="toggle-mic" class="preview-toggle" type="button" aria-describedby="mic-status" hidden>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                   aria-hidden="true" focusable="false">
-                <rect x="9" y="2" width="6" height="13" rx="3" />
-                <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6" />
-              </svg>
-              <span id="mic-label">Start mic</span>
-            </button>
+      <div class="preview-frame">
+        <div class="monitor-overlay">
+          <div class="heading monitor-heading">
+            <h2 id="camera-title">Camera feed</h2>
+            <div class="preview-actions">
+              <output id="video-status" class="indicator">Waiting for video</output>
+              <button id="toggle-preview" class="preview-toggle" type="button" aria-keyshortcuts="Q">Pause preview</button>
+              <button id="screenshot" class="preview-toggle" type="button" disabled>Screenshot</button>
+              <button id="toggle-mic" class="preview-toggle" type="button" aria-describedby="mic-status" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                     aria-hidden="true" focusable="false">
+                  <rect x="9" y="2" width="6" height="13" rx="3" />
+                  <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6" />
+                </svg>
+                <span id="mic-label">Start mic</span>
+              </button>
+            </div>
+          </div>
+          <output id="mic-status" class="preview-status" role="status" aria-atomic="true"></output>
+          <output id="screenshot-status" class="preview-status" role="status" aria-atomic="true"></output>
+        </div>
+        <div class="view">
+          <img id="preview" alt="Robot camera preview" hidden>
+          <div id="video-placeholder" class="video-placeholder">
+            <span id="video-message">Waiting for video</span>
           </div>
         </div>
-        <output id="mic-status" role="status" aria-atomic="true"></output>
       </div>
-      <div class="view">
-        <img id="preview" alt="Robot camera preview" hidden>
-        <div id="video-placeholder" class="video-placeholder">
-          <span id="video-message">Waiting for video</span>
+      <div class="media-settings">
+        <details class="picture-settings">
+          <summary>Picture settings</summary>
+          <div class="picture-sliders">
+            <div class="media-slider">
+              <label for="brightness">Brightness</label>
+              <input id="brightness" type="range" min="50" max="150" step="5" value="100">
+              <output id="brightness-value" for="brightness">100%</output>
+            </div>
+            <div class="media-slider">
+              <label for="contrast">Contrast</label>
+              <input id="contrast" type="range" min="50" max="150" step="5" value="100">
+              <output id="contrast-value" for="contrast">100%</output>
+            </div>
+            <button id="reset-picture" type="button">Reset picture</button>
+          </div>
+        </details>
+        <div id="mic-volume-control" class="media-slider" hidden>
+          <label for="mic-volume">Microphone volume</label>
+          <input id="mic-volume" type="range" min="0" max="200" step="5" value="100">
+          <output id="mic-volume-value" for="mic-volume">100%</output>
         </div>
       </div>
     </section>
 
     <div class="station">
       <div class="status-strip">
-        <dl class="telemetry" aria-label="Telemetry">
-          <div><dt>Battery</dt><dd id="battery">—</dd></div>
-          <div><dt>Temperature</dt><dd id="temperature">—</dd></div>
-          <div><dt>Humidity</dt><dd id="humidity">—</dd></div>
-        </dl>
+        <div class="telemetry">
+          <dl aria-label="Current telemetry and last five minutes">
+            <div>
+              <dt>Battery</dt>
+              <dd id="battery">—</dd>
+              <dd class="telemetry-trend"><canvas data-telemetry-series="battery" role="img" aria-label="Battery voltage over the last five minutes"></canvas></dd>
+            </div>
+            <div>
+              <dt>Temperature</dt>
+              <dd id="temperature">—</dd>
+              <dd class="telemetry-trend"><canvas data-telemetry-series="temperature" role="img" aria-label="Temperature over the last five minutes"></canvas></dd>
+            </div>
+            <div>
+              <dt>Humidity</dt>
+              <dd id="humidity">—</dd>
+              <dd class="telemetry-trend"><canvas data-telemetry-series="humidity" role="img" aria-label="Humidity over the last five minutes"></canvas></dd>
+            </div>
+          </dl>
+          <button id="open-telemetry-history" type="button" aria-haspopup="dialog">View last hour</button>
+        </div>
         <figure class="orientation">
           <figcaption title="Requested camera aim">
             <span class="sr-only">Requested </span>Yaw / pitch
@@ -131,6 +173,25 @@
       </aside>
     </div>
   </main>
+  <dialog id="telemetry-history-dialog" class="telemetry-history" aria-labelledby="telemetry-history-title">
+    <div class="heading">
+      <h2 id="telemetry-history-title">Telemetry · Last hour</h2>
+      <form method="dialog"><button type="submit" autofocus>Close</button></form>
+    </div>
+    <figure>
+      <figcaption>Battery voltage (V)</figcaption>
+      <canvas data-telemetry-series="battery" data-telemetry-window="hour" role="img" aria-label="Battery voltage in volts over the last hour"></canvas>
+    </figure>
+    <figure>
+      <figcaption>Temperature (°C)</figcaption>
+      <canvas data-telemetry-series="temperature" data-telemetry-window="hour" role="img" aria-label="Temperature in degrees Celsius over the last hour"></canvas>
+    </figure>
+    <figure>
+      <figcaption>Humidity (%)</figcaption>
+      <canvas data-telemetry-series="humidity" data-telemetry-window="hour" role="img" aria-label="Relative humidity in percent over the last hour"></canvas>
+    </figure>
+    <p>Battery charge is estimated from pack voltage and can read lower under motor load. Nominal capacity is 5000 mAh.</p>
+  </dialog>
   <dialog id="shortcuts" class="shortcuts" aria-labelledby="shortcuts-title">
     <div class="heading">
       <h2 id="shortcuts-title">Keyboard shortcuts</h2>
