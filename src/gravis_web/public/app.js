@@ -1,4 +1,6 @@
 import { setTalkEnabled, webSocketUrl } from "./mic.js";
+import { setRoomMapEnabled } from "./mapping.js";
+import { createAudioControls } from "./music.js";
 import { createPictureControls } from "./picture.js";
 import { batteryEstimate, setupTelemetryHistory } from "./telemetry.js";
 
@@ -23,9 +25,13 @@ const animationKeys = Object.fromEntries(
 const animationSelect = byId("animation");
 const animationShortcuts = byId("animation-shortcuts");
 const shortcuts = byId("shortcuts");
-const telemetryHistory = byId("telemetry-history-dialog");
 const previewButton = byId("toggle-preview");
+const mappingButton = byId("toggle-mapping");
+const resetMapButton = byId("reset-map");
+const resetMapConfirmation = byId("reset-map-confirmation");
+const cancelMapReset = byId("cancel-map-reset");
 const picture = createPictureControls();
+const audio = createAudioControls(send);
 const cameraModel = byId("camera-model").getContext("2d");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const lightsOn = 3;
@@ -278,6 +284,14 @@ function renderAim() {
 
 function render() {
   setTalkEnabled(Boolean(state?.talkEnabled));
+  setRoomMapEnabled(Boolean(state?.mappingEnabled));
+  mappingButton.disabled = controlOffline || !state?.mappingEnabled ||
+    typeof state.mappingRunning !== "boolean";
+  const mapAction = state?.mappingRunning === false ? "Resume" : "Pause";
+  updateText(mappingButton, mapAction);
+  mappingButton.setAttribute("aria-label", `${mapAction} room mapping`);
+  resetMapButton.disabled = controlOffline || !state?.mappingResetAvailable;
+  if (resetMapButton.disabled && !resetMapConfirmation.hidden) setMapResetConfirmation(false);
   const link = byId("link");
   const ready = Boolean(state?.ready);
   updateText(link, controlOffline ? "Control offline" :
@@ -339,6 +353,7 @@ function connect() {
       pendingAim = undefined;
     }
     state = next;
+    if (next.audio) audio.receive(next.audio, next.ticket);
     if (active) {
       if (!state.driveEnabled || state.generation !== active.generation || state.driveBusy ||
           (!state.ownsDrive && (active.confirmed || performance.now() - active.pressed > 350))) {
@@ -355,6 +370,7 @@ function connect() {
   });
   socket.addEventListener("close", () => {
     controlOffline = true;
+    audio.update(undefined, false);
     release();
     stopAiming();
     pendingAim = undefined;
@@ -369,6 +385,22 @@ function connect() {
     setTimeout(connect, 750);
   });
 }
+
+mappingButton.addEventListener("click", () => {
+  if (!mappingButton.disabled) send({ type: "mapping", running: !state.mappingRunning });
+});
+
+function setMapResetConfirmation(open) {
+  resetMapConfirmation.hidden = !open;
+  resetMapButton.setAttribute("aria-expanded", String(open));
+  (open ? cancelMapReset : resetMapButton).focus();
+}
+
+resetMapButton.addEventListener("click", () => setMapResetConfirmation(resetMapConfirmation.hidden));
+cancelMapReset.addEventListener("click", () => setMapResetConfirmation(false));
+byId("confirm-map-reset").addEventListener("click", () => {
+  if (send({ type: "reset_map" })) setMapResetConfirmation(false);
+});
 
 for (const button of driveButtons) {
   button.addEventListener("pointerdown", (event) => {
@@ -389,10 +421,11 @@ for (const button of driveButtons) {
 
 window.addEventListener("keydown", (event) => {
   if (event.code === "Escape") {
+    audio.release();
     release(true);
     return;
   }
-  if (shortcuts.open || telemetryHistory.open) return;
+  if (document.querySelector("dialog[open]")) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.closest("input:not([type=radio]), select, textarea, [contenteditable]")) return;
   if (aimKeys[event.code] && !event.target.matches('input[type="radio"]')) {
@@ -401,7 +434,10 @@ window.addEventListener("keydown", (event) => {
     return;
   }
   if (event.repeat) return;
-  if (event.target.matches("[data-drive]") && ["Space", "Enter"].includes(event.code)) {
+  if (event.code === "KeyH" || (event.target.id === "horn" && ["Space", "Enter"].includes(event.code))) {
+    event.preventDefault();
+    audio.press(event.code);
+  } else if (event.target.matches("[data-drive]") && ["Space", "Enter"].includes(event.code)) {
     event.preventDefault();
     press(Number(event.target.dataset.drive), event.code);
   } else if (driveKeys[event.code]) {
@@ -425,10 +461,12 @@ window.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("keyup", (event) => {
+  audio.release(event.code);
   if (active?.key === event.code) release();
   stopAiming(event.code);
 });
 function releaseInputs() {
+  audio.release();
   release();
   stopAiming();
 }
@@ -439,8 +477,12 @@ byId("show-shortcuts").addEventListener("click", () => {
 });
 window.addEventListener("blur", releaseInputs);
 window.addEventListener("pagehide", releaseInputs);
+window.addEventListener("offline", releaseInputs);
 document.addEventListener("visibilitychange", () => { if (document.hidden) releaseInputs(); });
-byId("stop").addEventListener("click", () => release(true));
+byId("stop").addEventListener("click", () => {
+  audio.release();
+  release(true);
+});
 previewButton.addEventListener("click", togglePreview);
 for (const button of aimButtons) {
   const direction = button.dataset.aim;

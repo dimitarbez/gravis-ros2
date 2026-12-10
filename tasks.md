@@ -39,3 +39,14 @@ The Pi hotspot, dashboard, and live preview restarted successfully after a reboo
 - [ ] T021 Measure whether servo motion delays processing a stop. Make servo stepping nonblocking if the flashed firmware postpones the stop, then repeat the measurement.
 - [ ] T022 With the wheels raised, record stop timings for input release, cancellation, focus loss, **Stop**, Wi-Fi loss, USB loss, Pi failure, and a stop during servo movement. Verify that reconnect leaves the robot stopped until a fresh drive input. Measure from the initiating event to motor output inactive. Targets are 150 ms for explicit stops including during servo movement, 400 ms for Wi-Fi loss, and 600 ms for USB loss or Pi failure.
 - [ ] T023 Enable browser driving for normal operation after the browser bench demo and stop tests pass. Record the results in the journal.
+
+## 5. Verify and enable the A1 room map
+
+- [x] Replay the moving scan fixture through Cartographer. Verify map growth, wall and heading alignment, reconnect, stale states, slow-client isolation, and a fresh mapping session after restart.
+- [x] Verify map display, stale marks, and map restoration in desktop Chromium and portrait and landscape mobile WebKit.
+- [x] Verify dashboard pause and resume across browsers and reloads. Check retained maps, fresh matching after resume, and automatic standby using the packaged A1 driver in dummy mode.
+- [x] Verify Standard-mode `/scan` and the 5 cm `/map` on the stationary Pi. The patched driver delivered 40 sweeps at 7.18 Hz, and Cartographer produced six occupancy grids and 39 matched scans.
+- [x] Enable the mapping toggle on the Pi, preserve the previous image for rollback, and verify the live dashboard controls with browser driving disabled.
+- [x] Move the map beside the camera and verify Expand and Collapse on desktop and mobile. Verify live map data and pause/resume on the deployed layout.
+- [ ] Measure and verify the A1 mount. Hand-push a measured loop with drive power isolated and confirm return alignment, known target orientation, and stationary USB hot-plug recovery.
+- [x] Compare camera and control rates with mapping off and on in two five-minute samples. Confirm the camera slowdown in a shorter paired comparison with the same preview connections.

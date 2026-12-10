@@ -7,6 +7,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -27,6 +28,10 @@
 #include <gravis_interfaces/srv/set_lights.hpp>
 
 #include "speaker.hpp"
+#include "mapping.hpp"
+#include "mapping_socket.hpp"
+#include "music.hpp"
+#include "music_http.hpp"
 #include "talk.hpp"
 #include "telemetry_history.hpp"
 
@@ -82,7 +87,11 @@ public:
     video_port = declare_parameter<int>("video_port", 8081);
     talk_enabled = declare_parameter<bool>("talk_enabled", false);
     talk_pcm = declare_parameter<std::string>("talk_pcm", "plughw:CARD=Headphones,DEV=0");
+    music_directory = declare_parameter<std::string>("music_directory", "/var/lib/gravis/music");
     public_origin = declare_parameter<std::string>("public_origin", "");
+    if (declare_parameter<bool>("mapping_enabled", false)) {
+      mapping = std::make_shared<Mapping>();
+    }
     if (port < 1 || port > 65535 || video_port < 1 || video_port > 65535 || port == video_port) {
       throw std::invalid_argument("HTTP and video ports must be distinct valid TCP ports");
     }
@@ -177,7 +186,9 @@ public:
   int video_port;
   bool talk_enabled;
   std::string talk_pcm;
+  std::string music_directory;
   std::string public_origin;
+  std::shared_ptr<Mapping> mapping;
 
 private:
   std::mutex mutex_;
@@ -197,7 +208,8 @@ private:
 class Control
 {
 public:
-  explicit Control(Gateway & gateway) : gateway_(gateway) {}
+  Control(Gateway & gateway, Speaker * speaker, MusicLibrary & music)
+  : gateway_(gateway), speaker_(speaker), music_(music) {}
 
   Json snapshot(uint64_t session)
   {
@@ -207,9 +219,22 @@ public:
     const auto link = controller.online ? state.link : Status::DISCONNECTED;
     const std::array<const char *, 4> labels{
       "Controller offline", "Connecting controller", "Controller online", "Controller stale"};
+    Json audio = {{"enabled", speaker_ != nullptr}, {"revision", music_.revision()}};
+    if (speaker_) {
+      const auto sound = speaker_->snapshot(session);
+      audio.update({
+        {"mic", sound.mic}, {"horn", sound.horn}, {"ownsHorn", sound.owns_horn},
+        {"hornBusy", sound.horn_busy}, {"track", sound.track_id},
+        {"trackName", sound.track_name}, {"state", sound.music_state}, {"error", sound.error},
+        {"playback", sound.playback}, {"position", sound.position}, {"duration", sound.duration}
+      });
+    }
     return {
-      {"controller", labels.at(link)}, {"ready", link == Status::READY},
+      {"audio", std::move(audio)}, {"controller", labels.at(link)}, {"ready", link == Status::READY},
       {"video", gateway_.video_state()}, {"talkEnabled", gateway_.talk_enabled},
+      {"mappingEnabled", static_cast<bool>(gateway_.mapping)},
+      {"mappingRunning", gateway_.mapping && gateway_.mapping->running()},
+      {"mappingResetAvailable", gateway_.mapping && gateway_.mapping->can_reset()},
       {"generation", std::to_string(state.generation)},
       {"driveEnabled", state.drive_enabled && link == Status::READY && !state.battery_low},
       {"ownsDrive", owner_ == session}, {"driveBusy", owner_ != 0 && owner_ != session},
@@ -234,6 +259,29 @@ public:
     }
     const auto type = input.find("type");
     if (type == input.end() || !type->is_string()) {
+      return;
+    }
+    if (*type == "horn_press" || *type == "horn_renew" || *type == "horn_release") {
+      if (speaker_) {
+        if (*type == "horn_release") {
+          speaker_->release_horn(session);
+        } else {
+          speaker_->horn(session, *type == "horn_press", expires);
+        }
+      }
+      return;
+    }
+    if (*type == "mapping") {
+      const auto running = input.find("running");
+      if (gateway_.mapping && running != input.end() && running->is_boolean()) {
+        gateway_.mapping->set_running(running->get<bool>());
+      }
+      return;
+    }
+    if (*type == "reset_map") {
+      if (gateway_.mapping) {
+        gateway_.mapping->reset();
+      }
       return;
     }
     const auto controller = gateway_.controller();
@@ -270,6 +318,9 @@ public:
 
   void disconnected(uint64_t session)
   {
+    if (speaker_) {
+      speaker_->release_horn(session);
+    }
     if (owner_ == session) {
       stop(generation_);
     }
@@ -332,6 +383,8 @@ private:
   }
 
   Gateway & gateway_;
+  Speaker * speaker_;
+  MusicLibrary & music_;
   uint64_t owner_ = 0;
   uint64_t hold_ = 0;
   uint64_t generation_ = 0;
@@ -551,7 +604,9 @@ Assets load_assets()
   const std::map<std::string, std::pair<std::string, std::string>> files{
     {"/", {"index.html", "text/html; charset=utf-8"}},
     {"/app.js", {"app.js", "text/javascript; charset=utf-8"}},
+    {"/mapping.js", {"mapping.js", "text/javascript; charset=utf-8"}},
     {"/mic.js", {"mic.js", "text/javascript; charset=utf-8"}},
+    {"/music.js", {"music.js", "text/javascript; charset=utf-8"}},
     {"/picture.js", {"picture.js", "text/javascript; charset=utf-8"}},
     {"/telemetry.js", {"telemetry.js", "text/javascript; charset=utf-8"}},
     {"/mic-worklet.js", {"mic-worklet.js", "text/javascript; charset=utf-8"}},
@@ -574,15 +629,53 @@ class Http final : public std::enable_shared_from_this<Http>
 public:
   Http(
     tcp::socket socket, Control & control, const Assets & assets, Gateway & gateway,
-    std::shared_ptr<Speaker> speaker, uint64_t session)
+    std::shared_ptr<Speaker> speaker, std::shared_ptr<MusicLibrary> music, uint64_t session)
   : stream_(std::move(socket)), control_(control), assets_(assets), gateway_(gateway),
-    speaker_(std::move(speaker)), session_(session)
+    speaker_(std::move(speaker)), music_(std::move(music)), session_(session)
   {}
 
   void run()
   {
     stream_.expires_after(5s);
-    parser_.body_limit(1024);
+    parser_.body_limit(std::numeric_limits<uint64_t>::max());
+    http::async_read_header(stream_, buffer_, parser_,
+      [self = shared_from_this()](Error error, std::size_t) {
+        if (!error) {
+          self->read_body();
+        }
+      });
+  }
+
+private:
+  bool same_origin(const Request & request) const
+  {
+    const auto expected = gateway_.public_origin.empty() ?
+      "http://" + std::string(request[http::field::host]) : gateway_.public_origin;
+    return request[http::field::origin] == expected;
+  }
+
+  void read_body()
+  {
+    const auto & request = parser_.get();
+    const bool upload = request.method() == http::verb::post && request.target() == "/music/tracks";
+    const bool changes_music = request.method() != http::verb::get &&
+      request.target().starts_with("/music/");
+    if (changes_music && !same_origin(request)) {
+      send_json(http::status::forbidden, {{"error", "Origin rejected"}}, request.version());
+      return;
+    }
+    const auto limit = upload ? MusicLibrary::max_upload_bytes : 1024;
+    if (parser_.content_length().value_or(0) > limit) {
+      send_json(http::status::payload_too_large,
+        {{"error", upload ? "Uploads must be 64 MiB or smaller" : "Request body is too large"}},
+        request.version());
+      return;
+    }
+    parser_.body_limit(limit);
+    if (upload) {
+      upload_music(std::move(stream_), std::move(buffer_), std::move(parser_), music_);
+      return;
+    }
     http::async_read(stream_, buffer_, parser_,
       [self = shared_from_this()](Error error, std::size_t) {
         if (!error) {
@@ -591,22 +684,83 @@ public:
       });
   }
 
-private:
+  void route_music(const Request & request)
+  {
+    const auto target = request.target();
+    const auto method = request.method();
+    const auto version = request.version();
+    try {
+      if (target == "/music/tracks" && method == http::verb::get) {
+        send_json(http::status::ok, music_->list(), version);
+      } else if (target.starts_with("/music/tracks/") && method == http::verb::delete_) {
+        music_->erase(std::string(target.substr(std::string_view("/music/tracks/").size())), speaker_.get());
+        send_json(http::status::ok, {{"deleted", true}}, version);
+      } else if (target == "/music/play" && method == http::verb::post) {
+        if (!speaker_) {
+          throw MusicError(http::status::service_unavailable, "Speaker unavailable");
+        }
+        const auto input = Json::parse(request.body(), nullptr, false);
+        if (!input.is_object() || !input.contains("id") || !input["id"].is_string()) {
+          throw MusicError(http::status::bad_request, "Choose a saved track");
+        }
+        if (speaker_->snapshot().mic || speaker_->start_music(music_->track(input["id"])) == Speaker::Result::busy) {
+          throw MusicError(http::status::conflict, "Speaker in use by the live mic");
+        }
+        send_json(http::status::accepted, {{"accepted", true}}, version);
+      } else if (target == "/music/seek" && method == http::verb::post) {
+        if (!speaker_) {
+          throw MusicError(http::status::service_unavailable, "Speaker unavailable");
+        }
+        const auto input = Json::parse(request.body(), nullptr, false);
+        if (!input.is_object() || !input.contains("id") || !input["id"].is_string() ||
+          !input.contains("position") || !input["position"].is_number())
+        {
+          throw MusicError(http::status::bad_request, "Choose a playback position");
+        }
+        const auto result = speaker_->seek_music(input["id"], input["position"].get<double>());
+        if (result == Speaker::Result::track_changed) {
+          throw MusicError(http::status::conflict, "The current track changed");
+        }
+        if (result == Speaker::Result::invalid_position) {
+          throw MusicError(http::status::bad_request, "Choose a position within the track");
+        }
+        send_json(http::status::ok, {{"playback", speaker_->snapshot().playback}}, version);
+      } else if (target == "/music/stop" && method == http::verb::post) {
+        if (speaker_) {
+          speaker_->stop_music();
+        }
+        send_json(http::status::ok, {{"stopped", true}}, version);
+      } else {
+        send_json(http::status::not_found, {{"error", "Not found"}}, version);
+      }
+    } catch (const MusicError & error) {
+      send_json(error.status, {{"error", error.what()}}, version);
+    }
+  }
+
+  void send_json(http::status status, const Json & body, int version)
+  {
+    send(status, "application/json", body.dump(), version);
+  }
+
   void route(const Request & request)
   {
     constexpr std::string_view history_path = "/telemetry-history";
     constexpr std::string_view history_query = "/telemetry-history?after=";
     const std::string target(request.target());
-    if (request.method() != http::verb::get) {
+    if (request.target().starts_with("/music/")) {
+      route_music(request);
+    } else if (request.method() != http::verb::get) {
       send(http::status::method_not_allowed, "text/plain", "Method not allowed", request.version());
-    } else if ((target == "/control" || (target == "/talk" && speaker_)) && ws::is_upgrade(request)) {
-      const std::string origin(request[http::field::origin]);
-      const auto expected = gateway_.public_origin.empty() ?
-        "http://" + std::string(request[http::field::host]) : gateway_.public_origin;
-      if (origin != expected) {
+    } else if ((target == "/control" || (target == "/talk" && speaker_) ||
+      (target == "/mapping" && gateway_.mapping)) && ws::is_upgrade(request))
+    {
+      if (!same_origin(request)) {
         send(http::status::forbidden, "text/plain", "Origin rejected", request.version());
       } else if (target == "/talk") {
         accept_talk(std::move(stream_), request, speaker_, session_);
+      } else if (target == "/mapping") {
+        accept_mapping(std::move(stream_), request, *gateway_.mapping);
       } else {
         std::make_shared<Browser>(std::move(stream_), control_, session_)->run(request);
       }
@@ -641,6 +795,7 @@ private:
   const Assets & assets_;
   Gateway & gateway_;
   std::shared_ptr<Speaker> speaker_;
+  std::shared_ptr<MusicLibrary> music_;
   uint64_t session_;
   beast::flat_buffer buffer_;
   http::request_parser<http::string_body> parser_;
@@ -651,19 +806,22 @@ class Server
 {
 public:
   Server(net::io_context & io, Gateway & gateway)
-  : control_(gateway), assets_(load_assets()), gateway_(gateway),
-    speaker_(gateway.talk_enabled ? std::make_shared<Speaker>(gateway.talk_pcm, gateway.get_logger()) : nullptr),
+  : speaker_(gateway.talk_enabled ? std::make_shared<Speaker>(gateway.talk_pcm, gateway.get_logger()) : nullptr),
+    music_(std::make_shared<MusicLibrary>(gateway.music_directory)),
+    control_(gateway, speaker_.get(), *music_), assets_(load_assets()), gateway_(gateway),
     acceptor_(io, {net::ip::make_address(gateway.address), static_cast<uint16_t>(gateway.port)})
   {
     accept();
   }
+
+  void stop_uploads() {music_->shutdown();}
 
 private:
   void accept()
   {
     acceptor_.async_accept([this](Error error, tcp::socket socket) {
       if (!error) {
-        std::make_shared<Http>(std::move(socket), control_, assets_, gateway_, speaker_, ++sessions_)->run();
+        std::make_shared<Http>(std::move(socket), control_, assets_, gateway_, speaker_, music_, ++sessions_)->run();
       }
       if (acceptor_.is_open()) {
         accept();
@@ -671,10 +829,11 @@ private:
     });
   }
 
+  std::shared_ptr<Speaker> speaker_;
+  std::shared_ptr<MusicLibrary> music_;
   Control control_;
   Assets assets_;
   Gateway & gateway_;
-  std::shared_ptr<Speaker> speaker_;
   tcp::acceptor acceptor_;
   uint64_t sessions_ = 0;
 };
@@ -687,10 +846,19 @@ int main(int argc, char ** argv)
   net::io_context io;
   Server server(io, *gateway);
   std::thread network([&io] { io.run(); });
+  // Grid compression and scan pairing run outside the control ROS executor.
+  std::thread mapping_worker;
+  if (gateway->mapping) {
+    mapping_worker = std::thread([mapping = gateway->mapping] { rclcpp::spin(mapping->node()); });
+  }
   rclcpp::spin(gateway);
   io.stop();
   network.join();
+  server.stop_uploads();
   if (rclcpp::ok()) {
     rclcpp::shutdown();
+  }
+  if (mapping_worker.joinable()) {
+    mapping_worker.join();
   }
 }

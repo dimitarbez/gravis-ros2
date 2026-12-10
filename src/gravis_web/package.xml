@@ -9,10 +9,15 @@
   <depend>ament_index_cpp</depend>
   <depend>rclcpp</depend>
   <depend>gravis_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
   <depend>sensor_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>boost</depend>
   <depend>libasound2-dev</depend>
   <depend>nlohmann-json-dev</depend>
+  <depend>zlib</depend>
+  <exec_depend>ffmpeg</exec_depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>

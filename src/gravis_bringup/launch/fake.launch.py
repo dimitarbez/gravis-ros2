@@ -19,6 +19,8 @@ def generate_launch_description():
         DeclareLaunchArgument("drive_enabled", default_value="true"),
         DeclareLaunchArgument("talk_enabled", default_value="false"),
         DeclareLaunchArgument("talk_pcm", default_value="null"),
+        DeclareLaunchArgument("music_directory", default_value="/tmp/gravis-music"),
+        DeclareLaunchArgument("mapping_enabled", default_value="false"),
         DeclareLaunchArgument("start_simulator", default_value="true"),
         DeclareLaunchArgument("fault_config", default_value="/tmp/gravis-fake-faults.json"),
         DeclareLaunchArgument("command_log", default_value="/tmp/gravis-fake-commands.jsonl"),
@@ -39,9 +41,15 @@ def generate_launch_description():
             parameters=[{key: ParameterValue(Arg(key), value_type=int) for key in ("width", "height", "fps")}],
         ),
         IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(f"{share}/launch/mapping.launch.py"),
+            condition=IfCondition(Arg("mapping_enabled")),
+            launch_arguments={"scan_topic": "/gravis/mapping/scan"}.items(),
+        ),
+        IncludeLaunchDescription(
             PythonLaunchDescriptionSource(f"{share}/launch/stack.launch.py"),
             launch_arguments={key: Arg(key) for key in (
                 "serial_device", "robot_config", "drive_enabled", "talk_enabled", "talk_pcm",
+                "mapping_enabled", "music_directory",
             )}.items(),
         ),
     ])

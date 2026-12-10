@@ -1,0 +1,12 @@
+--- a/src/lidar_driver_wrapper.cpp
++++ b/src/lidar_driver_wrapper.cpp
+@@ -271,6 +271,9 @@
+ 
+     profile_.active_mode = "Standard";
+     profile_.hw_max_distance = 12.0f; // Legacy default.
++    if (user_mode_pref == "Standard") {
++      return SL_IS_OK(drv_->startScan(false, false));
++    }
+   }
+ 
+   return SL_IS_OK(drv_->startScan(0, 1));

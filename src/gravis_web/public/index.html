@@ -78,6 +78,36 @@
           <input id="mic-volume" type="range" min="0" max="200" step="5" value="100">
           <output id="mic-volume-value" for="mic-volume">100%</output>
         </div>
+        <div class="horn-control">
+          <button id="horn" type="button" aria-keyshortcuts="H" aria-describedby="speaker-status" disabled>Horn</button>
+          <output id="speaker-status" role="status"></output>
+        </div>
+        <details id="music" class="music-settings">
+          <summary>Music</summary>
+          <div class="music-library">
+            <div class="music-playback">
+              <output id="now-playing" aria-live="polite">No track playing</output>
+              <button id="stop-music" type="button" disabled>Stop</button>
+            </div>
+            <div id="music-timeline" class="music-timeline" hidden>
+              <span id="music-elapsed" aria-hidden="true">0:00</span>
+              <input id="music-seek" type="range" min="0" max="1" step="0.1" value="0"
+                     aria-label="Playback position" disabled>
+              <span id="music-duration" aria-hidden="true">0:00</span>
+            </div>
+            <p id="music-empty">No saved tracks</p>
+            <ul id="music-tracks" aria-label="Saved music"></ul>
+            <form id="music-upload">
+              <label for="music-file">Add a track</label>
+              <div>
+                <input id="music-file" type="file" accept=".mp3,.wav,.m4a,.flac,.ogg" required>
+                <button id="upload-music" type="submit" disabled>Upload</button>
+              </div>
+              <progress id="music-progress" aria-label="Upload progress" max="1" hidden></progress>
+              <output id="music-feedback" role="status"></output>
+            </form>
+          </div>
+        </details>
       </div>
     </section>
 
@@ -111,6 +141,31 @@
           <canvas id="camera-model" width="360" height="216" aria-hidden="true"></canvas>
         </figure>
       </div>
+
+      <figure id="room-map" class="room-map" aria-labelledby="room-map-title" hidden>
+        <figcaption>
+          <div class="room-map-info">
+            <h2 id="room-map-title">Room map</h2>
+            <output id="mapping-status" class="indicator" role="status">Connecting</output>
+          </div>
+          <div class="room-map-actions">
+            <button id="reset-map" type="button" aria-label="Reset room map" aria-expanded="false"
+                    aria-controls="reset-map-confirmation" disabled>Reset</button>
+            <button id="toggle-mapping" type="button" aria-label="Pause room mapping" disabled>Pause</button>
+            <button id="expand-map" type="button" aria-label="Expand room map"
+                    aria-controls="room-map-view" aria-expanded="false">Expand</button>
+          </div>
+        </figcaption>
+        <div id="reset-map-confirmation" class="room-map-confirmation" role="group"
+             aria-labelledby="reset-map-question" hidden>
+          <p id="reset-map-question">Clear the map for everyone?</p>
+          <div class="room-map-actions">
+            <button id="cancel-map-reset" type="button">Cancel</button>
+            <button id="confirm-map-reset" type="button" aria-describedby="reset-map-question">Reset map</button>
+          </div>
+        </div>
+        <canvas id="room-map-view" role="img" aria-label="Room occupancy, latest LiDAR points, and robot heading"></canvas>
+      </figure>
 
       <aside class="controls" aria-label="Robot controls">
         <section id="aim-panel" class="control-panel" aria-labelledby="aim-title">
@@ -202,6 +257,7 @@
       <li><kbd>1</kbd>–<kbd>5</kbd> Set speed · <kbd>Esc</kbd> Stop</li>
       <li><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> Tap or hold to aim · Center resets aim to 0° / 0°</li>
       <li><kbd>Q</kbd> Pause or resume preview</li>
+      <li><kbd>H</kbd> Hold to sound the horn</li>
       <li><kbd>L</kbd> Toggle lights · <kbd>X</kbd> Stop animation</li>
       <li>Animations <span id="animation-shortcuts">unavailable on this controller</span></li>
       <li><kbd>Z</kbd> <kbd>C</kbd> Hard turns and <kbd>O</kbd> <kbd>P</kbd> arm height require firmware support.</li>

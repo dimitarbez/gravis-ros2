@@ -14,6 +14,8 @@ def generate_launch_description():
         DeclareLaunchArgument("drive_enabled"),
         DeclareLaunchArgument("talk_enabled", default_value="false"),
         DeclareLaunchArgument("talk_pcm", default_value="null"),
+        DeclareLaunchArgument("music_directory", default_value="/var/lib/gravis/music"),
+        DeclareLaunchArgument("mapping_enabled", default_value="false"),
         DeclareLaunchArgument("http_address", default_value="0.0.0.0"),
         DeclareLaunchArgument("public_origin", default_value=""),
         Node(
@@ -29,6 +31,8 @@ def generate_launch_description():
                 "http_port": 8080, "video_port": 8081,
                 "talk_enabled": ParameterValue(Arg("talk_enabled"), value_type=bool),
                 "talk_pcm": ParameterValue(Arg("talk_pcm"), value_type=str),
+                "music_directory": ParameterValue(Arg("music_directory"), value_type=str),
+                "mapping_enabled": ParameterValue(Arg("mapping_enabled"), value_type=bool),
                 "http_address": ParameterValue(Arg("http_address"), value_type=str),
                 "public_origin": ParameterValue(Arg("public_origin"), value_type=str),
             }],
